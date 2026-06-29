@@ -1,0 +1,607 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DroneGCS — Ground Control System</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.5/socket.io.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"/>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:        #0a0c10;
+      --surface:   #111520;
+      --surface2:  #161b27;
+      --border:    #1e2535;
+      --accent:    #00d4aa;
+      --accent2:   #0090ff;
+      --danger:    #ff3b3b;
+      --warn:      #ffaa00;
+      --ok:        #00c96e;
+      --text:      #e2e8f0;
+      --muted:     #64748b;
+      --font:      'JetBrains Mono', 'Courier New', monospace;
+    }
+
+    html, body { height: 100%; background: var(--bg); color: var(--text); font-family: var(--font); font-size: 13px; overflow: hidden; }
+
+    /* ── Layout ── */
+    #app { display: grid; height: 100vh; grid-template-rows: 44px 1fr; grid-template-columns: 260px 1fr 260px; }
+
+    /* ── Header ── */
+    header {
+      grid-column: 1 / -1;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; gap: 16px; padding: 0 16px;
+    }
+    .logo { font-size: 15px; font-weight: 700; color: var(--accent); letter-spacing: 2px; }
+    .logo span { color: var(--text); }
+    .conn-badge { display: flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 20px; background: var(--surface2); border: 1px solid var(--border); font-size: 11px; }
+    .conn-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); transition: background .3s; }
+    .conn-dot.live { background: var(--ok); box-shadow: 0 0 6px var(--ok); animation: pulse 1.5s infinite; }
+    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.5} }
+    .mode-badge { padding: 3px 10px; border-radius: 4px; background: var(--surface2); border: 1px solid var(--border); color: var(--accent); font-size: 11px; font-weight: 700; letter-spacing: 1px; }
+    .arm-badge { padding: 3px 10px; border-radius: 4px; font-size: 11px; font-weight: 700; letter-spacing: 1px; background: var(--surface2); border: 1px solid var(--border); color: var(--muted); transition: all .3s; }
+    .arm-badge.armed { color: var(--ok); border-color: var(--ok); background: rgba(0,201,110,.08); }
+    #header-alert { margin-left: auto; font-size: 11px; color: var(--warn); letter-spacing: 0.5px; }
+
+    /* ── Panels ── */
+    .panel { background: var(--surface); border-right: 1px solid var(--border); overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+    .panel.right { border-right: none; border-left: 1px solid var(--border); }
+    .section-title { font-size: 10px; font-weight: 700; letter-spacing: 2px; color: var(--muted); text-transform: uppercase; margin-bottom: 6px; padding-bottom: 4px; border-bottom: 1px solid var(--border); }
+
+    /* ── Center Map ── */
+    #center { display: flex; flex-direction: column; }
+    #map { flex: 1; min-height: 0; }
+
+    /* ── Telemetry Gauges ── */
+    .gauge-row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+    .gauge { background: var(--surface2); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; text-align: center; }
+    .gauge-label { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; }
+    .gauge-val { font-size: 20px; font-weight: 700; color: var(--accent); line-height: 1.2; }
+    .gauge-unit { font-size: 10px; color: var(--muted); }
+
+    /* ── Battery Bar ── */
+    .batt-wrap { background: var(--surface2); border: 1px solid var(--border); border-radius: 6px; padding: 10px; }
+    .batt-bar-bg { background: var(--bg); border-radius: 4px; height: 12px; overflow: hidden; margin: 6px 0 4px; }
+    .batt-bar { height: 100%; border-radius: 4px; background: var(--ok); transition: width .5s, background .3s; }
+    .batt-stats { display: flex; justify-content: space-between; font-size: 10px; color: var(--muted); }
+
+    /* ── Buttons ── */
+    .btn { border: none; border-radius: 5px; cursor: pointer; font-family: var(--font); font-size: 12px; font-weight: 600; letter-spacing: 0.5px; padding: 8px 10px; transition: all .15s; width: 100%; }
+    .btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .btn-primary { background: rgba(0,212,170,.12); color: var(--accent); border: 1px solid rgba(0,212,170,.3); }
+    .btn-primary:hover { background: rgba(0,212,170,.2); border-color: var(--accent); }
+    .btn-blue { background: rgba(0,144,255,.12); color: var(--accent2); border: 1px solid rgba(0,144,255,.3); }
+    .btn-blue:hover { background: rgba(0,144,255,.2); }
+    .btn-warn { background: rgba(255,170,0,.12); color: var(--warn); border: 1px solid rgba(255,170,0,.3); }
+    .btn-warn:hover { background: rgba(255,170,0,.2); }
+    .btn-danger { background: rgba(255,59,59,.12); color: var(--danger); border: 1px solid rgba(255,59,59,.3); }
+    .btn-danger:hover { background: rgba(255,59,59,.25); }
+    .btn-full { grid-column: 1/-1; }
+    .btn:disabled { opacity: .4; cursor: not-allowed; }
+
+    /* ── Attitude Indicator (SVG) ── */
+    .adi-wrap { display: flex; justify-content: center; padding: 8px 0; }
+    #adi-canvas { width: 120px; height: 120px; }
+
+    /* ── Temp grid ── */
+    .temp-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .temp-card { background: var(--surface2); border: 1px solid var(--border); border-radius: 6px; padding: 8px; }
+    .temp-val { font-size: 18px; font-weight: 700; color: var(--accent); }
+    .temp-lbl { font-size: 10px; color: var(--muted); }
+
+    /* ── Mission panel ── */
+    .wp-list { background: var(--bg); border-radius: 5px; padding: 6px; font-size: 11px; max-height: 120px; overflow-y: auto; }
+    .wp-item { padding: 4px 6px; border-radius: 3px; display: flex; justify-content: space-between; cursor: pointer; }
+    .wp-item:hover { background: var(--surface2); }
+    .wp-active { background: rgba(0,212,170,.1) !important; color: var(--accent); }
+    #wp-form { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-top: 6px; }
+    #wp-form input { background: var(--surface2); border: 1px solid var(--border); color: var(--text); padding: 5px 7px; border-radius: 4px; font-family: var(--font); font-size: 12px; width: 100%; }
+    #wp-form input::placeholder { color: var(--muted); }
+
+    /* ── Camera panel ── */
+    .gimbal-ctrl { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 5px; margin-top: 6px; }
+    .cam-stat { display: flex; justify-content: space-between; font-size: 11px; padding: 4px 0; border-bottom: 1px solid var(--border); }
+
+    /* ── Alert toasts ── */
+    #toast-container { position: fixed; bottom: 20px; right: 20px; display: flex; flex-direction: column; gap: 8px; z-index: 9999; pointer-events: none; }
+    .toast { padding: 10px 16px; border-radius: 6px; font-size: 12px; max-width: 320px; animation: slideIn .3s ease; border-left: 3px solid; }
+    .toast-warning  { background: rgba(255,170,0,.15); border-color: var(--warn); color: var(--warn); }
+    .toast-emergency{ background: rgba(255,59,59,.2); border-color: var(--danger); color: var(--danger); }
+    .toast-info     { background: rgba(0,212,170,.1); border-color: var(--accent); color: var(--accent); }
+    .toast-critical { background: rgba(255,59,59,.3); border-color: var(--danger); color: #ff8080; animation: flash .4s infinite; }
+    @keyframes slideIn { from{transform:translateX(30px);opacity:0} to{transform:translateX(0);opacity:1} }
+    @keyframes flash { 0%,100%{opacity:1} 50%{opacity:.6} }
+
+    /* ── Log terminal ── */
+    #log { background: var(--bg); border: 1px solid var(--border); border-radius: 5px; height: 90px; overflow-y: auto; padding: 6px; font-size: 10px; line-height: 1.6; color: var(--muted); }
+    .log-ok   { color: var(--ok); }
+    .log-warn { color: var(--warn); }
+    .log-err  { color: var(--danger); }
+
+    /* ── Takeoff altitude input ── */
+    .takeoff-row { display: flex; gap: 6px; }
+    .takeoff-row input { flex: 1; background: var(--surface2); border: 1px solid var(--border); color: var(--text); padding: 7px; border-radius: 4px; font-family: var(--font); }
+    .takeoff-row .btn { flex: 2; }
+
+    /* ── Scrollbars ── */
+    ::-webkit-scrollbar { width: 4px; } ::-webkit-scrollbar-track { background: transparent; } ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+  </style>
+</head>
+<body>
+<div id="app">
+
+  <!-- ══ HEADER ══ -->
+  <header>
+    <div class="logo">DRONE<span>GCS</span></div>
+    <div class="conn-badge">
+      <div class="conn-dot" id="conn-dot"></div>
+      <span id="conn-label">Menghubungkan...</span>
+    </div>
+    <div class="mode-badge" id="hdr-mode">---</div>
+    <div class="arm-badge" id="hdr-arm">DISARMED</div>
+    <div id="header-alert"></div>
+  </header>
+
+  <!-- ══ LEFT PANEL ══ -->
+  <div class="panel">
+
+    <!-- Attitude Indicator -->
+    <div>
+      <div class="section-title">Attitude</div>
+      <div class="adi-wrap">
+        <svg id="adi-canvas" viewBox="0 0 120 120">
+          <defs>
+            <clipPath id="adi-clip"><circle cx="60" cy="60" r="54"/></clipPath>
+          </defs>
+          <!-- Sky / Ground -->
+          <g clip-path="url(#adi-clip)" id="adi-horizon">
+            <rect id="adi-sky"    x="-10" y="-10" width="140" height="80"  fill="#1a4a7a"/>
+            <rect id="adi-ground" x="-10" y="70"  width="140" height="80"  fill="#7a4a1a"/>
+            <line x1="-10" y1="60" x2="130" y2="60" stroke="#ccc" stroke-width="1"/>
+          </g>
+          <!-- Pitch lines -->
+          <g id="adi-pitchlines" clip-path="url(#adi-clip)">
+            <line x1="40" y1="45" x2="80" y2="45" stroke="rgba(255,255,255,.4)" stroke-width="0.8"/>
+            <line x1="40" y1="75" x2="80" y2="75" stroke="rgba(255,255,255,.4)" stroke-width="0.8"/>
+          </g>
+          <!-- Ring -->
+          <circle cx="60" cy="60" r="54" fill="none" stroke="#1e2535" stroke-width="6"/>
+          <!-- Cross hairs -->
+          <line x1="30" y1="60" x2="48" y2="60" stroke="#ffaa00" stroke-width="2.5"/>
+          <line x1="72" y1="60" x2="90" y2="60" stroke="#ffaa00" stroke-width="2.5"/>
+          <circle cx="60" cy="60" r="2.5" fill="#ffaa00"/>
+          <!-- Roll arc -->
+          <path d="M 20,60 A 40,40 0 0,1 100,60" fill="none" stroke="#333" stroke-width="1.5"/>
+          <!-- Labels -->
+          <text x="60" y="116" text-anchor="middle" fill="#64748b" font-size="9" font-family="monospace" id="adi-roll-lbl">R: 0°</text>
+        </svg>
+      </div>
+    </div>
+
+    <!-- Telemetry Gauges -->
+    <div>
+      <div class="section-title">Telemetri</div>
+      <div class="gauge-row">
+        <div class="gauge">
+          <div class="gauge-label">Alt</div>
+          <div class="gauge-val" id="g-alt">0</div>
+          <div class="gauge-unit">m</div>
+        </div>
+        <div class="gauge">
+          <div class="gauge-label">Speed</div>
+          <div class="gauge-val" id="g-spd">0</div>
+          <div class="gauge-unit">m/s</div>
+        </div>
+        <div class="gauge">
+          <div class="gauge-label">Heading</div>
+          <div class="gauge-val" id="g-hdg">0</div>
+          <div class="gauge-unit">°</div>
+        </div>
+        <div class="gauge">
+          <div class="gauge-label">Roll</div>
+          <div class="gauge-val" id="g-roll">0</div>
+          <div class="gauge-unit">°</div>
+        </div>
+        <div class="gauge">
+          <div class="gauge-label">Pitch</div>
+          <div class="gauge-val" id="g-pitch">0</div>
+          <div class="gauge-unit">°</div>
+        </div>
+        <div class="gauge">
+          <div class="gauge-label">Yaw</div>
+          <div class="gauge-val" id="g-yaw">0</div>
+          <div class="gauge-unit">°</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- GPS -->
+    <div>
+      <div class="section-title">GPS</div>
+      <div class="gauge-row" style="grid-template-columns:1fr 1fr">
+        <div class="gauge"><div class="gauge-label">Latitude</div><div class="gauge-val" id="g-lat" style="font-size:13px">---</div></div>
+        <div class="gauge"><div class="gauge-label">Longitude</div><div class="gauge-val" id="g-lng" style="font-size:13px">---</div></div>
+      </div>
+    </div>
+
+    <!-- Log -->
+    <div>
+      <div class="section-title">Log Terminal</div>
+      <div id="log"></div>
+    </div>
+
+  </div>
+
+  <!-- ══ CENTER MAP ══ -->
+  <div id="center">
+    <div id="map"></div>
+  </div>
+
+  <!-- ══ RIGHT PANEL ══ -->
+  <div class="panel right">
+
+    <!-- ARM / DISARM -->
+    <div>
+      <div class="section-title">Arm / Disarm</div>
+      <div class="btn-grid">
+        <button class="btn btn-primary" onclick="sendCmd('arm')">✅ ARM</button>
+        <button class="btn btn-warn" onclick="sendCmd('disarm')">🔒 DISARM</button>
+      </div>
+    </div>
+
+    <!-- TAKEOFF / LAND -->
+    <div>
+      <div class="section-title">Takeoff & Landing</div>
+      <div class="takeoff-row">
+        <input id="alt-input" type="number" value="10" min="1" max="120" placeholder="Alt (m)">
+        <button class="btn btn-blue" onclick="doTakeoff()">🚀 Takeoff</button>
+      </div>
+      <div class="btn-grid" style="margin-top:6px">
+        <button class="btn btn-primary" onclick="apiPost('/api/land')">🛬 Land</button>
+        <button class="btn btn-warn" onclick="apiPost('/api/rtl')">🏠 RTL</button>
+      </div>
+    </div>
+
+    <!-- BATTERY -->
+    <div>
+      <div class="section-title">Baterai</div>
+      <div class="batt-wrap">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <span id="batt-pct" style="font-size:22px;font-weight:700;color:var(--ok)">--%</span>
+          <span id="batt-status" style="font-size:10px;color:var(--muted)">Normal</span>
+        </div>
+        <div class="batt-bar-bg"><div class="batt-bar" id="batt-bar" style="width:0%"></div></div>
+        <div class="batt-stats">
+          <span id="batt-v">0.00 V</span>
+          <span id="batt-a">0.00 A</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- SUHU -->
+    <div>
+      <div class="section-title">Suhu Sistem</div>
+      <div class="temp-grid">
+        <div class="temp-card">
+          <div class="temp-val" id="t-imu">--°C</div>
+          <div class="temp-lbl">IMU</div>
+        </div>
+        <div class="temp-card">
+          <div class="temp-val" id="t-baro">--°C</div>
+          <div class="temp-lbl">Barometer</div>
+        </div>
+      </div>
+      <div id="t-esc-row" style="margin-top:5px;font-size:11px;color:var(--muted)">ESC: --</div>
+    </div>
+
+    <!-- MISSION -->
+    <div>
+      <div class="section-title">Mission Waypoint</div>
+      <div class="wp-list" id="wp-list"><div style="color:var(--muted);padding:4px">Belum ada waypoint</div></div>
+      <div id="wp-form">
+        <input id="wp-lat" placeholder="Latitude" type="number" step="0.000001">
+        <input id="wp-lng" placeholder="Longitude" type="number" step="0.000001">
+        <input id="wp-alt" placeholder="Alt (m)" type="number" value="10" style="grid-column:1/-1">
+      </div>
+      <div class="btn-grid" style="margin-top:6px">
+        <button class="btn btn-primary" onclick="addWaypoint()">+ Tambah WP</button>
+        <button class="btn btn-blue" onclick="uploadMission()">📤 Upload</button>
+        <button class="btn btn-warn" onclick="apiPost('/api/mission/start')">▶ Start</button>
+        <button class="btn btn-warn" onclick="apiPost('/api/mission/pause')">⏸ Pause</button>
+        <button class="btn btn-danger btn-full" onclick="apiPost('/api/mission/clear');waypoints=[];renderWP()">🗑 Clear</button>
+      </div>
+    </div>
+
+    <!-- CAMERA -->
+    <div>
+      <div class="section-title">Kamera & Gimbal</div>
+      <div class="cam-stat"><span>Recording</span><span id="cam-rec" style="color:var(--muted)">OFF</span></div>
+      <div class="cam-stat"><span>Foto diambil</span><span id="cam-count">0</span></div>
+      <div class="btn-grid" style="margin-top:6px">
+        <button class="btn btn-primary" onclick="apiPost('/api/camera/photo')">📸 Foto</button>
+        <button class="btn btn-blue" id="btn-rec" onclick="toggleRecord()">⏺ Rekam</button>
+      </div>
+      <div class="section-title" style="margin-top:8px">Gimbal</div>
+      <div class="gimbal-ctrl">
+        <button class="btn btn-primary" onclick="setGimbal(-90,0)">⬇ Nadir</button>
+        <button class="btn btn-primary" onclick="setGimbal(-45,0)">↙ -45°</button>
+        <button class="btn btn-primary" onclick="setGimbal(0,0)">➡ Maju</button>
+      </div>
+    </div>
+
+    <!-- OPERASI DARURAT -->
+    <div>
+      <div class="section-title">⚠️ Operasi Darurat</div>
+      <div class="btn-grid">
+        <button class="btn btn-warn" onclick="sendCmd('loiter')">🔄 Loiter</button>
+        <button class="btn btn-warn" onclick="confirm('RTL?')&&apiPost('/api/rtl')">🏠 RTL</button>
+        <button class="btn btn-danger btn-full" onclick="confirmOp('emergency_land','Emergency Land sekarang?')">🚨 Emergency Land</button>
+        <button class="btn btn-danger btn-full" style="border-color:#f00;color:#f00" onclick="confirmOp('killswitch','☠️ KILLSWITCH! Motor akan mati paksa. Lanjutkan?')">☠️ KILLSWITCH</button>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<!-- Toast Container -->
+<div id="toast-container"></div>
+
+<script>
+// ── Socket.IO ────────────────────────────────────────────────────────────────
+const socket = io('http://localhost:5000');
+let waypoints = [];
+let map, droneMarker, flightPath = [], pathLine;
+let isRecording = false;
+let lastBattLevel = 100;
+
+// ── Map Init ─────────────────────────────────────────────────────────────────
+function initMap() {
+  map = L.map('map', { zoomControl: false }).setView([-6.9147, 107.6080], 14);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '© OSM', maxZoom: 19
+  }).addTo(map);
+  L.control.zoom({ position: 'topright' }).addTo(map);
+
+  // Docking marker
+  const dockIcon = L.divIcon({ html: '🏠', iconSize: [24,24], className: '' });
+  L.marker([-6.914744, 107.608032], { icon: dockIcon }).addTo(map).bindPopup('Docking Station');
+
+  pathLine = L.polyline([], { color: '#00d4aa', weight: 2, opacity: 0.7 }).addTo(map);
+
+  // Klik map untuk tambah WP
+  map.on('click', e => {
+    document.getElementById('wp-lat').value = e.latlng.lat.toFixed(6);
+    document.getElementById('wp-lng').value = e.latlng.lng.toFixed(6);
+  });
+}
+initMap();
+
+// ── Drone Marker ─────────────────────────────────────────────────────────────
+function updateDroneMarker(lat, lng, yaw) {
+  const icon = L.divIcon({
+    html: `<div style="transform:rotate(${yaw}deg);font-size:22px;line-height:1">✈️</div>`,
+    iconSize: [24,24], className: ''
+  });
+  if (!droneMarker) {
+    droneMarker = L.marker([lat, lng], { icon }).addTo(map);
+  } else {
+    droneMarker.setLatLng([lat, lng]);
+    droneMarker.setIcon(icon);
+  }
+  if (lat !== 0 && lng !== 0) {
+    flightPath.push([lat, lng]);
+    pathLine.setLatLngs(flightPath);
+  }
+}
+
+// ── Socket Events ─────────────────────────────────────────────────────────────
+socket.on('connect', () => {
+  setConnected(true);
+  addLog('Terhubung ke server', 'ok');
+});
+socket.on('disconnect', () => {
+  setConnected(false);
+  addLog('Koneksi terputus!', 'err');
+});
+
+socket.on('telemetry_data', d => {
+  document.getElementById('g-alt').textContent   = d.alt ?? 0;
+  document.getElementById('g-spd').textContent   = d.groundspeed ?? 0;
+  document.getElementById('g-hdg').textContent   = d.heading ?? 0;
+  document.getElementById('g-roll').textContent  = d.roll ?? 0;
+  document.getElementById('g-pitch').textContent = d.pitch ?? 0;
+  document.getElementById('g-yaw').textContent   = d.yaw ?? 0;
+  document.getElementById('g-lat').textContent   = (d.lat ?? 0).toFixed(5);
+  document.getElementById('g-lng').textContent   = (d.lng ?? 0).toFixed(5);
+  document.getElementById('hdr-mode').textContent = d.mode ?? '---';
+
+  const armBadge = document.getElementById('hdr-arm');
+  armBadge.textContent = d.armed ? 'ARMED' : 'DISARMED';
+  armBadge.className = 'arm-badge' + (d.armed ? ' armed' : '');
+
+  if (d.lat && d.lng) updateDroneMarker(d.lat, d.lng, d.yaw ?? 0);
+  updateADI(d.roll ?? 0, d.pitch ?? 0);
+});
+
+socket.on('battery_data', d => {
+  const pct = d.level ?? 0;
+  document.getElementById('batt-pct').textContent = pct + '%';
+  document.getElementById('batt-v').textContent   = d.voltage + ' V';
+  document.getElementById('batt-a').textContent   = d.current + ' A';
+  document.getElementById('batt-status').textContent = d.status ?? 'normal';
+
+  const bar = document.getElementById('batt-bar');
+  const pctEl = document.getElementById('batt-pct');
+  bar.style.width = pct + '%';
+  if (pct <= 10) {
+    bar.style.background = 'var(--danger)';
+    pctEl.style.color = 'var(--danger)';
+  } else if (pct <= 20) {
+    bar.style.background = 'var(--warn)';
+    pctEl.style.color = 'var(--warn)';
+  } else {
+    bar.style.background = 'var(--ok)';
+    pctEl.style.color = 'var(--ok)';
+  }
+  lastBattLevel = pct;
+});
+
+socket.on('temperature_data', d => {
+  document.getElementById('t-imu').textContent  = d.imu_temp  ? d.imu_temp + '°C'  : '--°C';
+  document.getElementById('t-baro').textContent = d.baro_temp ? d.baro_temp + '°C' : '--°C';
+  if (d.esc_temps && d.esc_temps.length) {
+    document.getElementById('t-esc-row').textContent = 'ESC: ' + d.esc_temps.join('°C, ') + '°C';
+  }
+});
+
+socket.on('alert', d => {
+  showToast(d.message, d.type);
+  addLog(d.message, d.type === 'emergency' || d.type === 'critical' ? 'err' : 'warn');
+  document.getElementById('header-alert').textContent = d.message;
+  setTimeout(() => document.getElementById('header-alert').textContent = '', 5000);
+});
+
+socket.on('mission_progress', d => {
+  addLog(`Waypoint #${d.current_wp} aktif`, 'ok');
+  highlightWP(d.current_wp);
+});
+
+socket.on('waypoint_reached', d => {
+  showToast(`Waypoint #${d.seq} tercapai!`, 'info');
+});
+
+socket.on('docking_progress', d => {
+  addLog(`Docking: jarak ${d.distance}m, alt ${d.altitude}m`, 'warn');
+});
+
+socket.on('camera_event', d => {
+  if (d.event === 'photo_taken') document.getElementById('cam-count').textContent = d.count;
+  if (d.is_recording !== undefined) updateRecordBtn(d.is_recording);
+});
+
+// ── ADI (Attitude Director Indicator) ────────────────────────────────────────
+function updateADI(roll, pitch) {
+  const horizon = document.getElementById('adi-horizon');
+  const cx = 60, cy = 60;
+  const py = cy + pitch * 0.8;  // scale pitch
+
+  horizon.setAttribute('transform', `rotate(${-roll}, ${cx}, ${cy}) translate(0, ${py - cy})`);
+  document.getElementById('adi-roll-lbl').textContent = `R:${roll.toFixed(1)}° P:${pitch.toFixed(1)}°`;
+}
+
+// ── Controls ──────────────────────────────────────────────────────────────────
+function sendCmd(cmd) {
+  socket.emit('command', { cmd });
+  addLog(`Command: ${cmd}`, 'ok');
+}
+
+async function apiPost(url, data = {}) {
+  try {
+    const r = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data)
+    });
+    const j = await r.json();
+    addLog(`${url}: ${j.message || (j.success ? 'OK' : 'GAGAL')}`, j.success ? 'ok' : 'err');
+    return j;
+  } catch(e) {
+    addLog(`Error: ${url} — ${e.message}`, 'err');
+  }
+}
+
+function doTakeoff() {
+  const alt = parseFloat(document.getElementById('alt-input').value) || 10;
+  if (!confirm(`Takeoff ke ${alt} meter?`)) return;
+  apiPost('/api/takeoff', { altitude: alt });
+}
+
+function confirmOp(op, msg) {
+  if (!confirm(msg)) return;
+  apiPost(`/api/operation/${op}`);
+}
+
+function setGimbal(pitch, yaw) {
+  apiPost('/api/gimbal', { pitch, yaw });
+}
+
+async function toggleRecord() {
+  const action = isRecording ? 'stop' : 'start';
+  await apiPost('/api/camera/record', { action });
+}
+
+function updateRecordBtn(rec) {
+  isRecording = rec;
+  const btn = document.getElementById('btn-rec');
+  document.getElementById('cam-rec').textContent = rec ? 'ON 🔴' : 'OFF';
+  document.getElementById('cam-rec').style.color = rec ? 'var(--danger)' : 'var(--muted)';
+  btn.textContent = rec ? '⏹ Stop' : '⏺ Rekam';
+}
+
+// ── Waypoints ─────────────────────────────────────────────────────────────────
+function addWaypoint() {
+  const lat = parseFloat(document.getElementById('wp-lat').value);
+  const lng = parseFloat(document.getElementById('wp-lng').value);
+  const alt = parseFloat(document.getElementById('wp-alt').value) || 10;
+  if (isNaN(lat) || isNaN(lng)) { showToast('Isi lat/lng dulu!', 'warning'); return; }
+  waypoints.push({ lat, lng, alt });
+  renderWP();
+  addLog(`WP #${waypoints.length}: ${lat.toFixed(5)}, ${lng.toFixed(5)} @ ${alt}m`, 'ok');
+
+  // Tambah marker di peta
+  L.circleMarker([lat, lng], { radius: 8, color: '#00d4aa', fillOpacity: 0.6 })
+    .addTo(map).bindPopup(`WP #${waypoints.length}<br>${lat.toFixed(5)}, ${lng.toFixed(5)}<br>Alt: ${alt}m`);
+}
+
+function renderWP() {
+  const list = document.getElementById('wp-list');
+  if (!waypoints.length) { list.innerHTML = '<div style="color:var(--muted);padding:4px">Belum ada waypoint</div>'; return; }
+  list.innerHTML = waypoints.map((wp, i) =>
+    `<div class="wp-item" id="wp-${i}">
+      <span>#${i+1} — ${wp.lat.toFixed(4)}, ${wp.lng.toFixed(4)}</span>
+      <span style="color:var(--accent)">${wp.alt}m</span>
+    </div>`
+  ).join('');
+}
+
+function highlightWP(idx) {
+  document.querySelectorAll('.wp-item').forEach(el => el.classList.remove('wp-active'));
+  const el = document.getElementById(`wp-${idx-1}`);
+  if (el) el.classList.add('wp-active');
+}
+
+function uploadMission() {
+  if (!waypoints.length) { showToast('Tambah waypoint dulu!', 'warning'); return; }
+  apiPost('/api/mission/upload', { waypoints });
+}
+
+// ── UI Helpers ────────────────────────────────────────────────────────────────
+function setConnected(c) {
+  document.getElementById('conn-dot').className = 'conn-dot' + (c ? ' live' : '');
+  document.getElementById('conn-label').textContent = c ? 'Terhubung' : 'Terputus';
+}
+
+function addLog(msg, type = '') {
+  const log = document.getElementById('log');
+  const t = new Date().toLocaleTimeString('id-ID', { hour12: false });
+  const cls = type === 'ok' ? 'log-ok' : type === 'err' ? 'log-err' : type === 'warn' ? 'log-warn' : '';
+  log.innerHTML += `<div class="${cls}">[${t}] ${msg}</div>`;
+  log.scrollTop = log.scrollHeight;
+}
+
+function showToast(msg, type = 'info') {
+  const c = document.getElementById('toast-container');
+  const t = document.createElement('div');
+  t.className = `toast toast-${type}`;
+  t.textContent = msg;
+  c.appendChild(t);
+  setTimeout(() => t.remove(), 5000);
+}
+</script>
+</body>
+</html>
